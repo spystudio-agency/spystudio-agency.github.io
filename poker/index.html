@@ -94,13 +94,23 @@ tr.me td{background:#d6a54a26}
 .pot{font:700 18px Oswald,sans-serif;color:#ffe2a0;background:#00000066;border-radius:14px;padding:2px 12px;white-space:nowrap}
 .msg{font-size:16px;color:#e8fff4;text-align:center;font-weight:600;text-shadow:0 1px 2px #000}
 .card{width:var(--cw);height:calc(var(--cw)*1.4);border-radius:calc(var(--cw)*.12);background:var(--card);color:#1a1a1a;position:relative;box-shadow:0 2px 0 #0006,0 4px 10px #0005;flex:none;font-family:Oswald,sans-serif}
-.card.new{animation:deal .3s ease-out}
 .card.r{color:#c8231b}
 .card .k{position:absolute;left:8%;top:3%;font-size:calc(var(--cw)*.42);line-height:1;font-weight:700}
 .card .s{position:absolute;right:8%;bottom:4%;font-size:calc(var(--cw)*.58);line-height:1}
 .card.back{background:repeating-linear-gradient(45deg,#7a1f1b 0 4px,#9a2a22 4px 8px);border:3px solid var(--card)}
 .card.win{box-shadow:0 0 0 3px #ffe2a0,0 0 16px #ffd36a}
-@keyframes deal{from{transform:translateY(-14px) scale(.8);opacity:0}}
+/* dealt from the middle of the table (--fx/--fy), then turned over; delays come from app.js */
+.card.fly{animation:fly .38s cubic-bezier(.2,.7,.3,1) var(--d1,0ms) backwards}
+.card.flip{animation:flip .5s ease-in-out var(--d2,0ms) backwards}
+.card.fly.flip{animation:fly .38s cubic-bezier(.2,.7,.3,1) var(--d1,0ms) backwards,flip .5s ease-in-out var(--d2,0ms) backwards}
+.card.flip::after{content:"";position:absolute;inset:0;border-radius:inherit;border:3px solid var(--card);background:repeating-linear-gradient(45deg,#7a1f1b 0 4px,#9a2a22 4px 8px);opacity:0;animation:cover .5s linear var(--d2,0ms) backwards}
+@keyframes fly{from{translate:var(--fx,0) var(--fy,-60px);rotate:-200deg;scale:.6;opacity:0}30%{opacity:1}}
+@keyframes flip{from{transform:perspective(500px) rotateY(180deg)}50%{transform:perspective(500px) rotateY(90deg) scale(1.12)}to{transform:perspective(500px) rotateY(0)}}
+@keyframes cover{0%,50%{opacity:1}50.1%,to{opacity:0}}
+.card.win{transform:translateY(-7px);transition:transform .3s}
+.card.dim{filter:brightness(.5) saturate(.6)}
+.msg.cmp{animation:cmp .5s ease-in-out infinite alternate}
+@keyframes cmp{to{color:#ffe2a0;transform:scale(1.08)}}
 :root{--cw:clamp(30px,8.6vw,48px)}
 .seat{position:absolute;transform:translate(-50%,-50%);width:clamp(78px,23vw,118px);display:flex;flex-direction:column;align-items:center;z-index:2}
 .seat .hand{display:flex;gap:2px;margin-bottom:-12px;z-index:1;--cw:clamp(24px,6.4vw,34px)}
@@ -145,7 +155,7 @@ input[type=range]{flex:1;height:44px;accent-color:var(--brass)}
 .toast{position:fixed;left:50%;top:calc(12px + env(safe-area-inset-top,0px));transform:translateX(-50%);background:#0a1714f2;border:2px solid var(--brass);border-radius:12px;padding:8px 14px;z-index:70;opacity:0;transition:opacity .2s;pointer-events:none;max-width:92vw;text-align:center}
 .toast.on{opacity:1}
 .conn{position:fixed;right:12px;bottom:calc(10px + env(safe-area-inset-bottom,0px));font-size:13px;color:var(--mute);z-index:60}
-@media(prefers-reduced-motion:reduce){.card.new,.bubble{animation:none}}
+@media(prefers-reduced-motion:reduce){.card.fly,.card.flip,.card.fly.flip,.card.flip::after,.msg.cmp,.bubble{animation:none}}
 </style>
 </head>
 <body>
@@ -220,6 +230,6 @@ input[type=range]{flex:1;height:44px;accent-color:var(--brass)}
 <div class="toast" id="toast" role="status"></div>
 <div class="conn" id="conn"></div>
 
-<script src="app.js?v=1"></script>
+<script src="app.js?v=2"></script>
 </body>
 </html>

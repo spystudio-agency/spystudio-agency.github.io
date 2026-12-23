@@ -14,8 +14,8 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const fmt = n => Math.floor(+n || 0).toLocaleString('vi-VN');
 const RK = ['2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A'];
 const SU = ['\u2660\uFE0E', '\u2665\uFE0E', '\u2666\uFE0E', '\u2663\uFE0E'];
-const cardHTML = (c, cls = '') => c == null ? `<div class="card back ${cls}"></div>` :
-  `<div class="card ${(c & 3) === 1 || (c & 3) === 2 ? 'r' : ''} ${cls}" aria-label="${RK[c >> 2]} ${['bích', 'cơ', 'rô', 'chuồn'][c & 3]}"><span class="k">${RK[c >> 2]}</span><span class="s">${SU[c & 3]}</span></div>`;
+const cardHTML = (c, cls = '', sty = '') => c == null ? `<div class="card back ${cls}" style="${sty}"></div>` :
+  `<div class="card ${(c & 3) === 1 || (c & 3) === 2 ? 'r' : ''} ${cls}" style="${sty}" aria-label="${RK[c >> 2]} ${['bích', 'cơ', 'rô', 'chuồn'][c & 3]}"><span class="k">${RK[c >> 2]}</span><span class="s">${SU[c & 3]}</span></div>`;
 
 let token = null, me = null, ws = null, tid = null, st = null, offset = 0, wantTable = false, retry = 0, pingT = null, lastTurnNo = '', raiseOpen = false, raiseVal = 0;
 try { token = localStorage.getItem(TOKEN_KEY); } catch (e) {}
@@ -180,7 +180,7 @@ function passForm(link) {
 }
 
 /* ---------- table connection ---------- */
-function openTable(id) { tid = id; st = null; wantTable = true; retry = 0; show('tbl'); $('#tName').textContent = 'Đang vào bàn…'; $('#tInfo').textContent = ''; $('#seats').innerHTML = ''; $('#board').innerHTML = ''; $('#act').innerHTML = ''; connect(); }
+function openTable(id) { tid = id; st = null; fx = null; clearTimeout(fxT); wantTable = true; retry = 0; show('tbl'); $('#tName').textContent = 'Đang vào bàn…'; $('#tInfo').textContent = ''; $('#seats').innerHTML = ''; $('#board').innerHTML = ''; $('#act').innerHTML = ''; connect(); }
 function connect() {
   if (!wantTable) return;
   try { ws && ws.close(); } catch (e) {}
@@ -224,18 +224,68 @@ function posOf(i) { const wide = $('#stage').classList.contains('wide'); return 
 const roStage = new ResizeObserver(() => { const s = $('#stage'); s.classList.toggle('wide', s.clientWidth > s.clientHeight * 1.15); if (st) render(); });
 roStage.observe($('#stage'));
 
-// Animate a card only the first time it appears, not on every state update.
-let shown = new Set();
-const fresh = k => { if (shown.has(k)) return ''; shown.add(k); return ' new'; };
+/* ---------- deal, flip and compare effects ----------
+   render() rebuilds the table on every message, so each card remembers when its move starts;
+   a redraw in the middle passes a negative delay and the move carries on instead of restarting. */
+const FLY = 380, FLIP = 500, calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
+let fx = null, fxT = null;
+function planFx(now) {
+  const add = (key, o) => { if (!fx.at.has(key)) fx.at.set(key, fx.quiet || calm ? null : o); };
+  const vec = i => { const S = $('#stage'), [x, y] = posOf(i); return `--fx:${Math.round((50 - x) / 100 * S.clientWidth)}px;--fy:${Math.round((44 - y) / 100 * S.clientHeight)}px`; };
+  // Two rounds, clockwise from the seat after the dealer.
+  const order = [...Array(6)].map((_, k) => (st.dealer + 1 + k) % 6).filter(i => st.seats[i] && st.seats[i].inHand);
+  const dealt = order.length * 2 * 90 + FLY;
+  order.forEach((i, n) => { for (const k of [0, 1]) {
+    const fly = now + (k * order.length + n) * 90;
+    if (i === st.me) add('s' + i + ':' + k, { fly, flip: now + dealt + k * 120, v: vec(i) });
+    else add('b' + i + ':' + k, { fly, v: vec(i) });
+  } });
+  const R = st.result, fresh = st.board.map((_, k) => k).filter(k => !fx.at.has('t' + k));
+  let t = now;
+  const showing = R && !fx.res && R.reveal.length > 0;
+  if (showing) { // opponents turn their cards over first
+    R.reveal.filter(i => i !== st.me).forEach((i, n) => { for (const k of [0, 1]) add('s' + i + ':' + k, { flip: now + 200 + n * 300 + k * 100 }); t = now + 200 + n * 300 + 100 + FLIP; });
+    if (fresh.length) t += 150;
+  }
+  let end = t;
+  fresh.forEach((k, n) => { // flop together, then turn and river one by one
+    if (n) t += k >= 3 ? 900 : 160;
+    add('t' + k, { fly: t, flip: t + FLY - 80, v: '--fx:0px;--fy:-70px' }); end = t + FLY - 80 + FLIP;
+  });
+  if (R && !fx.res) {
+    fx.res = true;
+    if (showing && !calm && !fx.quiet) { fx.cmpAt = end + 100; fx.winAt = fx.cmpAt + 1100; }
+  }
+  fx.quiet = false;
+  clearTimeout(fxT);
+  const next = [fx.cmpAt, fx.winAt].filter(x => x > now);
+  if (R && next.length) fxT = setTimeout(() => { if (st && st.result && wantTable) { if (Date.now() >= fx.winAt - 20 && st.result.winners.some(w => w.seat === st.me)) beep(990, .25); render(); } }, Math.min(...next) - now + 15);
+}
+function fxOf(key, now) { // [classes, style]
+  const o = fx.at.get(key);
+  if (!o) return ['', ''];
+  let c = '', s = '';
+  if (o.fly && now < o.fly + FLY) { c += ' fly'; s += `--d1:${o.fly - now}ms;${o.v};`; }
+  if (o.flip && now < o.flip + FLIP) { c += ' flip'; s += `--d2:${o.flip - now}ms;`; }
+  return [c, s];
+}
 function render() {
   if (!st) return;
   const hk = st.table.id + ':' + st.handNo;
-  if (!shown.has(hk)) shown = new Set([hk]);
+  const now = Date.now(), joined = !fx || fx.table !== st.table.id;
+  if (joined || fx.hk !== hk) fx = { hk, table: st.table.id, at: new Map(), cmpAt: 0, winAt: 0, res: false };
+  if (joined) { fx.quiet = true; fx.res = !!st.result; } // walking in mid-hand: nothing replays
+  planFx(now);
+  const comparing = st.result && now < fx.winAt, handsOn = st.result && now >= fx.cmpAt;
   const T = st.table;
   $('#tName').textContent = T.name || 'Bàn';
   $('#tInfo').textContent = `Mù ${fmt(T.sb)}/${fmt(T.bb)} · ván #${st.handNo}`;
-  const winners = new Set((st.result ? st.result.winners : []).map(w => w.seat));
-  const wonBy = Object.fromEntries((st.result ? st.result.winners : []).map(w => [w.seat, w]));
+  const winners = new Set((st.result && !comparing ? st.result.winners : []).map(w => w.seat));
+  const wonBy = Object.fromEntries((st.result && !comparing ? st.result.winners : []).map(w => [w.seat, w]));
+  const held = Object.fromEntries((comparing ? st.result.winners : []).map(w => [w.seat, w.amount]));
+  const R = st.result, best = R && R.best && !comparing ? new Set(R.winners.flatMap(w => R.best[w.seat] || [])) : null;
+  const mark = c => best ? (best.has(c) ? 'win' : 'dim') : '';
+  const card = (c, key, cls = '') => { const f = fxOf(key, now); return cardHTML(c, cls + f[0], f[1]); };
   let html = '';
   st.seats.forEach((s, i) => {
     const [x, y] = posOf(i);
@@ -245,15 +295,15 @@ function render() {
     }
     const mine = i === st.me, turn = i === st.toAct;
     const cls = ['seat', mine ? 'me' : '', turn ? 'turn' : '', s.folded ? 'fold' : '', (!s.conn || s.sitOut) ? 'off' : '', winners.has(i) ? 'winner' : ''].join(' ');
-    const cards = s.cards ? s.cards.map(c => cardHTML(c, (winners.has(i) ? 'win' : '') + fresh('s' + i + ':' + c))).join('') : (s.hasCards ? cardHTML(null, fresh('b' + i)) + cardHTML(null, fresh('b2' + i)) : '');
+    const cards = s.cards ? s.cards.map((c, k) => card(c, 's' + i + ':' + k, mark(c))).join('') : (s.hasCards ? card(null, 'b' + i + ':0') + card(null, 'b' + i + ':1') : '');
     const w = wonBy[i];
-    const tag = w ? `<span class="tag w">+${fmt(w.amount)}${w.hand ? ' · ' + esc(w.hand) : ''}</span>` : (st.result && st.result.hands && st.result.hands[i] ? `<span class="tag">${esc(st.result.hands[i])}</span>` : (s.last ? `<span class="tag">${esc(s.last)}</span>` : ''));
+    const tag = w ? `<span class="tag w">+${fmt(w.amount)}${w.hand ? ' · ' + esc(w.hand) : ''}</span>` : (handsOn && st.result.hands && st.result.hands[i] ? `<span class="tag">${esc(st.result.hands[i])}</span>` : (s.last ? `<span class="tag">${esc(s.last)}</span>` : ''));
     const status = !s.conn ? 'Mất kết nối' : s.sitOut ? 'Tạm nghỉ' : s.leaving ? 'Sắp rời' : '';
     const left = turn && st.deadline ? Math.max(0, (st.deadline - (Date.now() + offset)) / 25000) : 0;
     html += `<div class="${cls}" style="left:${x}%;top:${y}%" data-seat="${i}">
       <div class="hand ${s.cards ? 'open' : ''}">${cards}</div>
       <div class="plate">${tag}<span class="av" style="background:hsl(${hue(s.name)} 60% 62%)">${esc([...s.name][0].toUpperCase())}</span>
-        <div class="nm">${esc(s.name)}</div><div class="st">${s.stack === 0 && s.allin ? 'All-in' : fmt(s.stack)}</div>
+        <div class="nm">${esc(s.name)}</div><div class="st">${s.stack - (held[i] || 0) === 0 && s.allin ? 'All-in' : fmt(s.stack - (held[i] || 0))}</div>
         ${status ? `<div class="note" style="font-size:13px">${status}</div>` : ''}
         ${turn ? `<div class="timer"><i style="transform:scaleX(${left.toFixed(3)});transition:transform ${Math.round(left * 25)}s linear" data-run></i></div>` : ''}
       </div></div>`;
@@ -263,13 +313,15 @@ function render() {
   $('#seats').innerHTML = html;
   requestAnimationFrame(() => document.querySelectorAll('[data-run]').forEach(e => e.style.transform = 'scaleX(0)'));
   document.querySelectorAll('[data-sit]').forEach(b => b.onclick = () => askSit(+b.dataset.sit));
-  $('#board').innerHTML = st.board.map(c => cardHTML(c, fresh('t' + c))).join('');
+  $('#board').innerHTML = st.board.map((c, k) => card(c, 't' + k, mark(c))).join('');
   const bets = st.seats.reduce((a, s) => a + (s ? s.bet : 0), 0);
   $('#pot').textContent = 'Pot ' + fmt(st.street >= 0 ? st.pot : 0);
   $('#pot').style.visibility = st.street >= 0 ? 'visible' : 'hidden';
   const seated = st.seats.filter(Boolean).length;
   let msg = '';
-  if (st.result) msg = st.result.winners.map(w => `${st.seats[w.seat] ? st.seats[w.seat].name : 'Người chơi'} thắng ${fmt(w.amount)}${w.hand ? ' với ' + w.hand : ''}`).join(' · ');
+  $('#msg').classList.toggle('cmp', !!comparing);
+  if (comparing) msg = handsOn ? 'So bài…' : 'Lật bài…';
+  else if (st.result) msg = st.result.winners.map(w => `${st.seats[w.seat] ? st.seats[w.seat].name : 'Người chơi'} thắng ${fmt(w.amount)}${w.hand ? ' với ' + w.hand : ''}`).join(' · ');
   else if (st.street < 0) msg = seated < 2 ? 'Đang chờ thêm người chơi…' : (st.nextAt ? 'Ván mới sắp bắt đầu…' : 'Đang chờ người chơi sẵn sàng…');
   else if (st.toAct >= 0 && st.seats[st.toAct]) msg = st.toAct === st.me ? 'Tới lượt bạn' : 'Đợi ' + st.seats[st.toAct].name;
   $('#msg').textContent = msg;
