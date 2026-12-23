@@ -70,7 +70,7 @@ function showRecovery(code) {
 $('#regForm').onsubmit = async ev => {
   ev.preventDefault();
   const E = m => { $('#regErr').textContent = m; };
-  const m = mode, name = $('#nick').value.trim().replace(/\s+/g, ' '), user = $('#user').value.trim().toLowerCase(), pass = $('#pass').value;
+  const m = mode, name = $('#nick').value.normalize('NFC').trim().replace(/\s+/g, ' '), user = $('#user').value.trim().toLowerCase(), pass = $('#pass').value;
   E('');
   if ((m === 'signup' || m === 'guest') && !NAME_RE.test(name)) return E('Biệt danh 3–16 ký tự: chữ, số, khoảng trắng và . _ -');
   if (m !== 'guest' && checkUser(user)) return E(checkUser(user));
